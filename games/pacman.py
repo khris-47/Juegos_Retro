@@ -1,11 +1,18 @@
 """
 games/pacman.py
 
-Pac-Man retro modular para pantalla 800x600.
-- Grilla fija de 20x20 px (40 columnas x 30 filas).
-- Mapa jugable reducido y centrado para que no se vea tan grande.
-- Mapas en matriz con '#', '.', ' ', 'P'.
-- Fantasmas más difíciles (más cantidad y velocidad por nivel).
+Implementación retro de Pac-Man pensada para ejecutarse en 800x600.
+
+Estructura principal:
+- Se utiliza una grilla de 20x20 px para simplificar la lógica por casillas.
+- Los mapas se representan como listas de cadenas donde cada carácter
+    representa una celda ('#' pared, '.' punto, ' ' suelo, 'P' inicio de Pac-Man).
+- La IA de fantasmas es intencionalmente simple: movimiento por casillas con
+    elección aleatoria entre direcciones válidas; la dificultad escala con el
+    nivel mediante más fantasmas y mayor velocidad.
+
+Los comentarios explican la intención de cada bloque y mantienen un estilo
+en tercera persona para facilitar la lectura por parte de otros desarrolladores.
 """
 
 import collections
@@ -13,18 +20,18 @@ import random
 import pygame
 from .ui import load_font, render_text, play_music, draw_mute_button, handle_mute_event, stop_music
 
-# Pantalla y grilla global
+# Configuración de pantalla y grilla (constantes usadas por el juego)
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
 CELL_SIZE = 20
 GRID_COLS = SCREEN_WIDTH // CELL_SIZE  # 40
 GRID_ROWS = SCREEN_HEIGHT // CELL_SIZE  # 30
 
-# Area jugable reducida (centrada)
+# Área jugable reducida (centrada dentro de la pantalla)
 MAP_COLS = 30
 MAP_ROWS = 22
 
-# Paleta retro
+# Paleta de colores retro utilizada para renderizado
 COLOR_BG = (0, 0, 0)
 COLOR_WALL = (0, 191, 255)
 COLOR_DOT = (255, 255, 255)
@@ -34,6 +41,7 @@ COLOR_TEXT = (255, 255, 255)
 COLOR_HIGHLIGHT = (255, 165, 0)
 
 
+# Direcciones en coordenadas de casilla: derecha, izquierda, abajo, arriba
 DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1)]
 KEY_TO_DIR = {
     pygame.K_UP: (0, -1),
@@ -44,10 +52,16 @@ KEY_TO_DIR = {
 
 
 def build_predefined_map(connector_cols):
-    """Construye un mapa compacto (30x22), con más paredes que pasillos."""
+    """Construye un mapa compacto (30x22) con estructura de laberinto simple.
+
+    El mapa se genera llenando de paredes y posteriormente 'tallando'
+    corredores y zonas transitables. `connector_cols` indica columnas que se
+    usan como conectores verticales para dar variedad entre mapas precalculados.
+    """
     grid = [["#" for _ in range(MAP_COLS)] for _ in range(MAP_ROWS)]
 
     def carve(x, y, ch="."):
+        # Marca la celda (x,y) con el carácter dado si está dentro del mapa.
         if 0 <= x < MAP_COLS and 0 <= y < MAP_ROWS:
             grid[y][x] = ch
 
@@ -76,7 +90,7 @@ def build_predefined_map(connector_cols):
         for x in range(cx - 2, cx + 2):
             carve(x, y, " ")
 
-    # Spawn de Pac-Man cerca de la parte baja
+    # Aparición de Pac-Man cerca de la parte baja
     carve(MAP_COLS // 2, MAP_ROWS - 3, "P")
 
     return ["".join(row) for row in grid]
@@ -90,7 +104,11 @@ MAPS = [
 
 
 class Ghost:
-    """Fantasma con movimiento por tiles: siempre alineado y sin atravesar muros."""
+    """Representa un fantasma que se desplaza por casillas de la grilla.
+
+    El comportamiento es: elegir una dirección válida (no chocar con paredes),
+    fijar una casilla destino y avanzar interpolando la posición para el render.
+    """
 
     def __init__(self, col, row, cols, rows, speed_tiles=3.0):
         self.col = col
@@ -103,6 +121,7 @@ class Ghost:
         self.speed = speed_tiles
 
     def _valid_dirs(self, walls):
+        # Calcular direcciones posibles que no choquen con paredes
         options = []
         for d in DIRS:
             nc = self.col + d[0]
@@ -112,6 +131,8 @@ class Ghost:
         return options
 
     def _pick_direction(self, walls):
+        # Elegir dirección evitando invertir la dirección actual salvo que no
+        # haya otra alternativa disponible.
         options = self._valid_dirs(walls)
         if not options:
             self.dir = (0, 0)
@@ -122,22 +143,27 @@ class Ghost:
         self.dir = random.choice(non_reverse if non_reverse else options)
 
     def update(self, dt, walls):
+        # Si no hay objetivo, seleccionar la siguiente casilla destino
         if self.target is None:
             self._pick_direction(walls)
             nc = self.col + self.dir[0]
             nr = self.row + self.dir[1]
+            # Si la casilla es inválida, no realizar movimiento
             if (nc, nr) in walls or not (0 <= nc < self.cols and 0 <= nr < self.rows):
                 return
             self.target = (nc, nr)
             self.progress = 0.0
 
+        # Avanzar hacia el objetivo según la velocidad (tiles por segundo)
         self.progress += self.speed * dt
         if self.progress >= 1.0:
+            # Al completar la interpolación, fijar la nueva casilla
             self.col, self.row = self.target
             self.target = None
             self.progress = 0.0
 
     def render_pos(self, offset_x, offset_y):
+        # Calcular posición interpolada para render (suaviza el movimiento)
         if self.target is None:
             tx = float(self.col)
             ty = float(self.row)
@@ -151,7 +177,13 @@ class Ghost:
 
 
 def parse_map(map_lines):
-    """Parsea mapa compacto y devuelve paredes, puntos y spawn."""
+    """Parsea la representación de mapa y devuelve estructuras útiles.
+
+    Retorna un conjunto de paredes (`walls`), puntos comestibles (`dots`),
+    casillas transitables (`walkable`) y la posición inicial de Pac-Man.
+    Se realizan validaciones de tamaño y caracteres para detectar mapas
+    mal formados temprano.
+    """
     if len(map_lines) != MAP_ROWS:
         raise ValueError("Cada mapa debe tener exactamente 22 filas")
 
@@ -178,19 +210,25 @@ def parse_map(map_lines):
                 raise ValueError(f"Caracter no permitido en mapa: {ch!r}")
 
     if pac_start is None:
-        raise ValueError("El mapa debe incluir una celda 'P' para spawn de Pac-Man")
+        raise ValueError("El mapa debe incluir una celda 'P' para la posición de inicio de Pac-Man")
 
     return walls, dots, walkable, pac_start
 
 
 def dots_accessible(pac_start, dots, walkable):
-    """Valida que todos los puntos sean alcanzables con BFS."""
+    """Comprueba que todos los puntos sean alcanzables desde el inicio.
+
+    Utiliza búsqueda en anchura (BFS) sobre la grilla transitables para marcar
+    las casillas alcanzables desde `pac_start`. Esto evita niveles con puntos
+    inaccesibles debidos a errores de generación.
+    """
     if not dots:
         return True
 
     q = collections.deque([pac_start])
     seen = {pac_start}
 
+    # BFS: recorrer todas las casillas accesibles y marcarlas en `seen`
     while q:
         x, y = q.popleft()
         for dx, dy in DIRS:
@@ -203,7 +241,12 @@ def dots_accessible(pac_start, dots, walkable):
 
 
 def choose_valid_map():
-    """Elige aleatoriamente un mapa válido donde todos los puntos sean accesibles."""
+    """Selecciona un mapa válido donde todos los puntos sean accesibles.
+
+    Se barajan mapas precalculados y se devuelve el primero que pase la
+    comprobación de accesibilidad. Si ninguno es válido, se devuelve el
+    mapa por defecto para garantizar que siempre haya un mapa usable.
+    """
     candidates = MAPS[:]
     random.shuffle(candidates)
 
@@ -217,24 +260,36 @@ def choose_valid_map():
 
 
 def draw_scene(screen, walls, dots, pacman_pos, ghosts, level, offset_x, offset_y):
+    """Renderiza la escena completa: paredes, puntos, Pac-Man, fantasmas y HUD.
+
+    `offset_x` y `offset_y` permiten centrar el área jugable dentro de la
+    ventana principal; todas las coordenadas de casilla se transforman a
+    píxeles usando `CELL_SIZE`.
+    """
+    # Limpiar la pantalla con el color de fondo
     screen.fill(COLOR_BG)
 
+    # Dibujar paredes como rectángulos
     for x, y in walls:
         rect = pygame.Rect(offset_x + x * CELL_SIZE, offset_y + y * CELL_SIZE, CELL_SIZE, CELL_SIZE)
         pygame.draw.rect(screen, COLOR_WALL, rect)
 
+    # Dibujar puntos comestibles como pequeños círculos
     dot_r = max(1, CELL_SIZE // 8)
     for x, y in dots:
         cx = offset_x + x * CELL_SIZE + CELL_SIZE // 2
         cy = offset_y + y * CELL_SIZE + CELL_SIZE // 2
         pygame.draw.circle(screen, COLOR_DOT, (cx, cy), dot_r)
 
+    # Dibujar Pac-Man en su posición en píxeles
     pygame.draw.circle(screen, COLOR_PACMAN, pacman_pos, CELL_SIZE // 2 - 1)
 
+    # Dibujar fantasmas: usar la posición interpolada para suavizar movimiento
     for g in ghosts:
         gx, gy = g.render_pos(offset_x, offset_y)
         pygame.draw.circle(screen, COLOR_GHOST, (gx, gy), CELL_SIZE // 2 - 2)
 
+    # Renderizar HUD con nivel y puntos restantes
     try:
         font, is_pixel = load_font(18)
         hud = render_text(font, f"Nivel: {level}  Puntos: {len(dots)}", COLOR_TEXT, is_pixel, scale=1)
@@ -245,7 +300,7 @@ def draw_scene(screen, walls, dots, pacman_pos, ghosts, level, offset_x, offset_
 
 
 def show_choice_menu(screen, clock, title, options):
-    """Menu navegable con flechas + Enter. Devuelve índice o None al cerrar."""
+    """Menú navegable con flechas y Enter. Devuelve índice o None al cerrar."""
     selected = 0
 
     while True:
@@ -365,54 +420,79 @@ def run(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, cell_size=CELL_SIZE):
         return 0 <= nc < MAP_COLS and 0 <= nr < MAP_ROWS and (nc, nr) not in walls
 
     try:
+        # Bucle principal del juego: maneja eventos, lógica y renderizado.
+        # `dt` es el tiempo transcurrido en segundos entre frames y se usa para
+        # normalizar físicas y animaciones.
         while running:
             dt = clock.tick(60) / 1000.0
 
+            # --- Manejo de eventos ---
+            # Se procesan todos los eventos de la cola de pygame. El control de
+            # sonido (mute) se atiende primero y puede consumir el evento.
             for ev in pygame.event.get():
                 try:
                     if handle_mute_event(ev):
+                        # Evento de mute gestionado: no procesar más este evento
                         continue
                 except Exception:
                     pass
 
+                # Eventos de control de la ventana y teclado
                 if ev.type == pygame.QUIT:
+                    # Usuario cerró la ventana: terminar bucle principal
                     running = False
                     break
 
                 if ev.type == pygame.KEYDOWN:
+                    # Tecla ESC: abrir menú de pausa y ofrecer salir al menú
                     if ev.key == pygame.K_ESCAPE:
                         choice = show_choice_menu(screen, clock, "Pausa", ["Continuar", "Salir al menu principal"])
                         if choice is None or choice == 1:
                             running = False
                             break
+                    # Teclas direccionales: actualizar dirección encolada
                     elif ev.key in KEY_TO_DIR:
                         queued_dir = KEY_TO_DIR[ev.key]
 
             if not running:
+                # Salir inmediatamente si se solicitó terminar
                 break
 
+            # --- Lógica de movimiento de Pac-Man ---
+            # Si no hay objetivo de movimiento, intentar tomar la dirección encolada
             if pac_target is None:
                 if queued_dir != (0, 0) and can_move_from(pac_col, pac_row, queued_dir):
+                    # Si la dirección solicitada es válida, adoptarla
                     pac_dir = queued_dir
                 elif pac_dir != (0, 0) and not can_move_from(pac_col, pac_row, pac_dir):
+                    # Si la dirección actual ya no es válida, detenerse
                     pac_dir = (0, 0)
 
+                # Si existe una dirección válida, fijar la casilla destino y
+                # comenzar la interpolación hacia ella
                 if pac_dir != (0, 0) and can_move_from(pac_col, pac_row, pac_dir):
                     pac_target = (pac_col + pac_dir[0], pac_row + pac_dir[1])
                     pac_progress = 0.0
 
+            # Si hay un objetivo, progresar hacia él según la velocidad
             if pac_target is not None:
                 pac_progress += pac_speed * dt
                 if pac_progress >= 1.0:
+                    # Al completar la transición, actualizar la casilla de Pac-Man
                     pac_col, pac_row = pac_target
                     pac_target = None
                     pac_progress = 0.0
+                    # Si en la nueva casilla hay un punto, consumirlo
                     if (pac_col, pac_row) in dots:
                         dots.discard((pac_col, pac_row))
 
+            # --- Actualización de enemigos (fantasmas) ---
             for g in ghosts:
+                # Cada fantasma actualiza su estado según `dt` y el mapa de paredes
                 g.update(dt, walls)
 
+            # --- Cálculo de posiciones de renderizado ---
+            # Se calcula la posición interpolada de Pac-Man en coordenadas de píxel
             if pac_target is None:
                 pac_tx = float(pac_col)
                 pac_ty = float(pac_row)
@@ -423,17 +503,22 @@ def run(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, cell_size=CELL_SIZE):
             pac_px = offset_x + int((pac_tx + 0.5) * cell_size)
             pac_py = offset_y + int((pac_ty + 0.5) * cell_size)
 
+            # --- Detección de colisiones (fantasma vs Pac-Man) ---
             for g in ghosts:
                 gx, gy = g.render_pos(offset_x, offset_y)
                 dx = gx - pac_px
                 dy = gy - pac_py
+                # Comprobar colisión por proximidad (distancia euclidiana simple)
                 if dx * dx + dy * dy <= (cell_size * 0.58) ** 2:
                     game_over = True
                     break
 
+            # --- Comprobar condiciones de fin de nivel o game over ---
             if not game_over and not dots:
+                # Si no quedan puntos, mostrar menú de nivel superado
                 choice = show_choice_menu(screen, clock, "Nivel superado. Desea continuar?", ["Si", "No"])
                 if choice == 0:
+                    # Avanzar de nivel y recargar el mapa y enemigos
                     level += 1
                     walls, dots, walkable, pac_start, ghosts = load_level(level)
                     pac_col, pac_row = pac_start
@@ -442,12 +527,15 @@ def run(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, cell_size=CELL_SIZE):
                     pac_target = None
                     pac_progress = 0.0
                     continue
+                # Si no continúa, salir al menú principal
                 running = False
                 continue
 
             if game_over:
+                # Mostrar opciones tras perder: reintentar o volver al menú
                 choice = show_choice_menu(screen, clock, "Game Over", ["Reintentar", "Volver al menu principal"])
                 if choice == 0:
+                    # Reintentar: recargar el mismo nivel con estado inicial
                     walls, dots, walkable, pac_start, ghosts = load_level(level)
                     pac_col, pac_row = pac_start
                     pac_dir = (0, 0)
@@ -456,14 +544,18 @@ def run(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, cell_size=CELL_SIZE):
                     pac_progress = 0.0
                     game_over = False
                     continue
+                # Si no se reintenta, salir al menú principal
                 running = False
                 continue
 
+            # --- Renderizado ---
             draw_scene(screen, walls, dots, (pac_px, pac_py), ghosts, level, offset_x, offset_y)
             try:
+                # Dibujar el botón de silencio (mute) encima de la escena
                 draw_mute_button(screen)
             except Exception:
                 pass
+            # Intercambiar buffers para mostrar el frame renderizado
             pygame.display.flip()
     finally:
         try:

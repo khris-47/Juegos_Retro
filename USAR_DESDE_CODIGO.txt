@@ -1,0 +1,59 @@
+Cómo ejecutar el proyecto desde código (sin crear un ejecutable)
+=============================================================
+
+Requisitos
+---------
+- Windows (o cualquier OS con Python instalado)
+- Python 3.10+ (proyecto probado con Python 3.13)
+- Conexión a internet para instalar dependencias (solo la primera vez)
+
+Pasos (PowerShell - recomendado)
+--------------------------------
+1. Abre PowerShell en la carpeta del proyecto:
+
+```powershell
+cd D:\Descargas\Juegos_Retro    o donde lo tengas descargado
+```
+
+2. Crea y activa un entorno virtual:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+3. Instala las dependencias:
+
+```powershell
+pip install -r requirements.txt
+```
+
+4. Ejecuta el programa:
+
+```powershell
+python main.py
+```
+
+Alternativa (CMD):
+
+```cmd
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+Notas importantes
+-----------------
+- Asegúrate de que la carpeta `assets/` contenga las imágenes, la música y las fuentes que quieras usar.
+  - El menú intenta reproducir `assets/music/menu.mp3`. Si falta, la música se ignorará silenciosamente.
+  - El icono de la ventana se carga desde `assets/images/icono.jpeg`.
+- Volumen: la música por defecto se ajusta al 60%. Usa el botón Mute (esquina superior izquierda) para silenciar/reanudar.
+- Controles del menú: Up/Down para navegar, Enter para seleccionar, Esc para salir.
+- Si tienes problemas con el audio (mixer), revisa los controladores de sonido del sistema y que `pygame` esté correctamente instalado.
+
+
+Problemas comunes
+-----------------
+- Si al ejecutar ves errores sobre módulos faltantes, asegúrate de instalar `requirements.txt` en el entorno virtual activo.
+- Si la ventana no muestra música ni efectos, prueba a ejecutar desde un símbolo con permisos y verifica que el archivo de audio exista.

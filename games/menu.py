@@ -3,12 +3,6 @@ games/menu.py
 
 Menú principal retro con navegación por teclado.
 
-Características:
-- Fondo negro (#000000), texto blanco (#FFFFFF).
-- Opciones: Snake, Pac-Man, Tetris, Pong, Salir.
-- Navegación con flechas arriba/abajo y selección con Enter.
-- Al seleccionar, imprime "Iniciando <nombre>" en la consola.
-
 El módulo está pensado para ser modular: más adelante el menú puede importar
 los módulos de cada juego y llamar a su `run()`.
 """
@@ -17,7 +11,7 @@ import random
 import pygame
 from .ui import load_font, render_text, play_music, draw_mute_button, handle_mute_event, stop_music
 
-# Paleta de colores retro
+# Paleta de colores
 COLOR_BG = (0, 0, 0)          # negro
 COLOR_TEXT = (255, 255, 255)  # blanco
 COLOR_HIGHLIGHT = (255, 165, 0)  # naranja para selección
@@ -25,14 +19,10 @@ COLOR_HIGHLIGHT = (255, 165, 0)  # naranja para selección
 # Opciones del menú
 MENU_OPTIONS = ["Snake", "Pac-Man", "Tetris", "Pong", "Salir"]
 
-
-
-# load_font and render_text moved to games/ui.py to be shared across modules
-
-
-# Star and StarField: simple, modular animated background
-# Each star has a position, speed and color. Stars move down (with optional
-# horizontal drift) and respawn at the top when they leave the screen.
+# Estrellas y `StarField`: fondo animado simple y modular
+# Cada estrella tiene posición, velocidad y color. Las estrellas se desplazan
+# hacia abajo (con posible deriva horizontal) y reaparecen en la parte superior
+# cuando salen de la pantalla.
 class Star:
     def __init__(self, width, height):
         self.width = width
@@ -40,29 +30,31 @@ class Star:
         self.reset()
 
     def reset(self):
-        # spawn at random x, y above the screen for natural appearance
+        # generar en coordenadas x,y aleatorias (por encima de la pantalla) para
+        # una apariencia más natural
         self.x = random.uniform(0, self.width)
         self.y = random.uniform(-self.height, self.height)
-        # radius 1..3 px for retro look
+        # radio 1..3 px para un aspecto retro
         self.r = random.choice([1, 1, 2])
-        # a little variation in speed for parallax: larger stars move faster
+        # ligera variación de velocidad para efecto de paralaje: estrellas más
+        # grandes se mueven más rápido
         base_speed = 30
         self.speed = base_speed + (self.r * random.uniform(10, 40))
-        # slight horizontal drift so not all straight down
+        # pequeña deriva horizontal para evitar que todas vayan en línea vertical
         self.dx = random.uniform(-10, 10)
-        # color white or light gray
+        # color blanco o gris claro
         self.color = (255, 255, 255) if random.random() < 0.8 else (200, 200, 200)
 
     def update(self, dt):
-        # dt in seconds
+        # dt en segundos
         self.y += self.speed * dt
         self.x += self.dx * dt
-        # wrap horizontally
+        from .ui import load_font, render_text, play_music, stop_music, draw_mute_button, handle_mute_event, resource_path
         if self.x < 0:
             self.x += self.width
         elif self.x > self.width:
             self.x -= self.width
-        # respawn if fallen past bottom
+        # reaparecer si sale por la parte inferior
         if self.y - self.r > self.height:
             self.x = random.uniform(0, self.width)
             self.y = random.uniform(-50, -5)
@@ -72,7 +64,7 @@ class Star:
             self.color = (255, 255, 255) if random.random() < 0.8 else (200, 200, 200)
 
     def draw(self, surf):
-        # draw a filled circle for the star
+        # dibujar un círculo relleno que represente la estrella
         pygame.draw.circle(surf, self.color, (int(self.x), int(self.y)), self.r)
 
 
@@ -92,8 +84,9 @@ class StarField:
 
 
 def draw_menu(screen, font, is_pixel, selected_idx):
-    # NOTE: do not clear the screen here; the caller should draw the background
-    # first (so the starfield remains behind the menu elements).
+    # NOTA: no borrar la pantalla aquí; quien invoque esta función debe dibujar
+    # el fondo primero (así el campo de estrellas queda detrás de los elementos
+    # del menú).
 
     # Título
     title_font, title_is_pixel = load_font(28)
@@ -137,7 +130,7 @@ def run(width=640, height=480, fps=60):
     Más adelante se puede llamar al `run()` de cada módulo de juego.
     """
     pygame.init()
-    # try to load and set a window icon from assets/images/icono.jpeg
+    # intentar cargar y establecer el icono de la ventana desde assets/images/icono.jpeg
     try:
         icon_surf = pygame.image.load("assets/images/icono.jpeg")
         pygame.display.set_icon(icon_surf)
@@ -151,11 +144,12 @@ def run(width=640, height=480, fps=60):
 
     selected = 0
     running = True
-    # create starfield background; keep at least 50 stars for depth
+    # crear el campo de estrellas; mantener al menos 50 estrellas para dar
+    # profundidad
     star_count = max(50, int((width * height) / (640 * 480) * 80))
     starfield = StarField(width, height, count=star_count)
-    # start menu music
-    # ensure any previous music stopped and start menu music
+    # iniciar la música del menú
+    # asegurar que cualquier música previa se detenga y reproducir la música del menú
     try:
         stop_music()
     except Exception:
@@ -166,11 +160,11 @@ def run(width=640, height=480, fps=60):
         pass
 
     while running:
-        # regulate framerate and get delta time
+        # regular la tasa de fotogramas y obtener el tiempo delta
         dt = clock.tick(fps) / 1000.0
 
         for event in pygame.event.get():
-            # allow clicking the mute button
+            # permitir clic en el botón de silencio (mute)
             try:
                 if handle_mute_event(event):
                     continue
@@ -195,13 +189,13 @@ def run(width=640, height=480, fps=60):
                         # Importar e iniciar Snake. Se asume que cada juego define run().
                         try:
                             from .snake import run as run_snake
-                            # stop menu music before entering the game (prevents overlap)
+                            # detener la música del menú antes de entrar al juego (evita solapamiento)
                             try:
                                 stop_music()
                             except Exception:
                                 pass
                             run_snake(width, height)
-                            # when returning, ensure previous game music stopped and restart menu music
+                            # al volver, asegurar que la música del juego anterior esté detenida y reiniciar la música del menú
                             try:
                                 stop_music()
                                 play_music("assets/music/menu.mp3", loop=True)
@@ -214,11 +208,13 @@ def run(width=640, height=480, fps=60):
                         try:
                             from .pacman import run as run_pacman
                             try:
+                                # detener la música del menú antes de entrar al juego
                                 stop_music()
                             except Exception:
                                 pass
                             run_pacman(width, height)
                             try:
+                                # al volver del juego, detener cualquier música restante y reiniciar la del menú
                                 stop_music()
                                 play_music("assets/music/menu.mp3", loop=True)
                             except Exception:
@@ -230,11 +226,13 @@ def run(width=640, height=480, fps=60):
                         try:
                             from .tetris import run as run_tetris
                             try:
+                                # detener la música del menú antes de entrar al juego
                                 stop_music()
                             except Exception:
                                 pass
                             run_tetris(width, height)
                             try:
+                                # al volver del juego, detener cualquier música restante y reiniciar la del menú
                                 stop_music()
                                 play_music("assets/music/menu.mp3", loop=True)
                             except Exception:
@@ -246,11 +244,13 @@ def run(width=640, height=480, fps=60):
                         try:
                             from .pong import run as run_pong
                             try:
+                                # detener la música del menú antes de entrar al juego
                                 stop_music()
                             except Exception:
                                 pass
                             run_pong(width, height)
                             try:
+                                # al volver del juego, detener cualquier música restante y reiniciar la del menú
                                 stop_music()
                                 play_music("assets/music/menu.mp3", loop=True)
                             except Exception:
@@ -258,12 +258,12 @@ def run(width=640, height=480, fps=60):
                         except Exception as e:
                             print("Error iniciando Pong:", e)
 
-        # draw background and starfield behind the menu
+        # dibujar fondo y campo de estrellas detrás del menú
         screen.fill(COLOR_BG)
         starfield.update(dt)
         starfield.draw(screen)
 
-        # draw mute button and menu UI on top
+        # dibujar el botón de mute y la interfaz del menú encima
         try:
             draw_mute_button(screen)
         except Exception:
